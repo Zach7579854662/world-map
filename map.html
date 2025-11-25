@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>中国大学分布统计图</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.4.1/dist/MarkerCluster.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.4.1/dist/MarkerCluster.Default.css" />
+
+    <style>
+        body { margin: 0; padding: 0; font-family: "Microsoft YaHei", sans-serif; }
+        #map { height: 100vh; width: 100%; } /* 地图占满全屏 */
+        
+        /* 悬浮标题样式 */
+        .info-panel {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            z-index: 1000;
+            background: white;
+            padding: 15px;
+            border-radius: 8px;
+            box-shadow: 0 0 10px rgba(0,0,0,0.2);
+            max-width: 300px;
+        }
+        .info-panel h2 { margin: 0 0 10px 0; font-size: 18px; color: #333; }
+        .info-panel p { margin: 0; font-size: 14px; color: #666; }
+    </style>
+</head>
+<body>
+
+    <div id="map"></div>
+
+    <div class="info-panel">
+        <h2>🎓 中国大学分布图</h2>
+        <p>数据来源: OpenStreetMap</p>
+        <p id="status">正在加载数据...</p>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet.markercluster@1.4.1/dist/leaflet.markercluster.js"></script>
+
+    <script>
+        // 初始化地图，默认中心设在中国，缩放级别 4
+        var map = L.map('map').setView([35.8617, 104.1954], 4);
+
+        // 加载底图 (使用 OSM)
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 18,
+            attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+
+        // 创建聚合层 (这是实现数字统计圈的关键)
+        var markers = L.markerClusterGroup();
+
+        // --- 核心部分：读取你的 china.json 文件 ---
+        
+        // 注意：这里的文件名必须和你的文件名完全一致！
+        fetch('china.json')  
+            .then(function(response) {
+                return response.json();
+            })
+            .then(function(data) {
+                // 使用 Leaflet 的 geoJSON 工具解析数据
+                var geoJsonLayer = L.geoJSON(data, {
+                    
+                    // 将每个点转换成地图标记
+                    pointToLayer: function (feature, latlng) {
+                        return L.marker(latlng);
+                    },
+
+                    // 给每个标记绑定弹窗信息
+                    onEachFeature: function (feature, layer) {
+                        var props = feature.properties;
+                        var content = "<h3>" + (props.name || "未知大学") + "</h3>";
+                        
+                        // 如果有英文名，显示英文名
+                        if (props['name:en']) {
+                            content += "<p><i>" + props['name:en'] + "</i></p>";
+                        }
+                        // 如果有城市信息，显示城市
+                        if (props['addr:city']) {
+                            content += "<p>📍 " + props['addr:city'] + "</p>";
+                        }
+                        
+                        layer.bindPopup(content);
+                    }
+                });
+
+                // 将解析好的数据加入聚合层
+                markers.addLayer(geoJsonLayer);
+                
+                // 将聚合层加入地图
+                map.addLayer(markers);
+                
+                // 自动缩放地图以显示所有大学
+                map.fitBounds(markers.getBounds());
+
+                // 更新右上角状态
+                document.getElementById('status').innerText = "加载完成！点击圆圈查看详情。";
+            })
+            .catch(function(error) {
+                console.error("加载失败:", error);
+                document.getElementById('status').innerText = "加载失败。请检查是否使用了 Live Server 打开网页。";
+            });
+    </script>
+</body>
+</html>

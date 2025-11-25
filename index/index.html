@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>中国大学分布与城市统计</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.4.1/dist/MarkerCluster.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.4.1/dist/MarkerCluster.Default.css" />
+
+    <style>
+        body { margin: 0; padding: 0; font-family: "Microsoft YaHei", sans-serif; display: flex; }
+        
+        /* 左侧统计面板样式 */
+        #sidebar {
+            width: 300px;
+            height: 100vh;
+            background: #f8f9fa;
+            border-right: 1px solid #ddd;
+            overflow-y: auto; /* 内容多时可以滚动 */
+            padding: 20px;
+            box-sizing: border-box;
+        }
+        
+        /* 右侧地图样式 */
+        #map { 
+            flex: 1; /* 占满剩余空间 */
+            height: 100vh; 
+        }
+
+        h2 { margin-top: 0; color: #333; font-size: 20px; }
+        .stat-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 10px;
+            border-bottom: 1px solid #eee;
+            cursor: pointer; /* 鼠标放上去变小手 */
+        }
+        .stat-item:hover { background: #e9ecef; }
+        .city-name { font-weight: bold; }
+        .uni-count { color: #007bff; font-weight: bold; }
+        
+        /* 移动端适配：手机上把侧边栏放下面 */
+        @media (max-width: 768px) {
+            body { flex-direction: column; }
+            #sidebar { width: 100%; height: 30vh; }
+            #map { height: 70vh; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="sidebar">
+        <h2>🏙️ 城市大学统计</h2>
+        <p style="font-size:12px; color:#666;">数据来源: OpenStreetMap<br>点击城市可定位</p>
+        <div id="city-list">正在分析数据...</div>
+    </div>
+
+    <div id="map"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet.markercluster@1.4.1/dist/leaflet.markercluster.js"></script>
+
+    <script>
+        // 1. 初始化地图
+        var map = L.map('map').setView([35.8617, 104.1954], 4);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 18, attribution: '© OpenStreetMap'
+        }).addTo(map);
+
+        var markers = L.markerClusterGroup();
+        var cityGroups = {}; // 用于存储每个城市的坐标组，方便点击跳转
+
+        // 2. 读取数据
+        // ⚠️ 注意：确保你的数据文件名是 'china.json'，或者修改下面这行
+        fetch('china.json')
+            .then(res => res.json())
+            .then(data => {
+                var cityCounts = {}; // 用于统计：{ "北京市": 50, "上海市": 40 ... }
+
+                // --- 第一步：遍历数据，处理地图标记和统计 ---
+                var geoJsonLayer = L.geoJSON(data, {
+                    pointToLayer: function (feature, latlng) {
+                        return L.marker(latlng);
+                    },
+                    onEachFeature: function (feature, layer) {
+                        var props = feature.properties;
+                        var name = props.name || "未知大学";
+                        
+                        // 获取城市信息，OSM数据里标签可能是 addr:city
+                        // 如果没有城市信息，归类为 "其他/未标注"
+                        var city = props['addr:city'] || "其他/未标注"; 
+                        
+                        // 简单清洗数据：去掉多余空格
+                        city = city.trim(); 
+
+                        // 统计计数
+                        if (!cityCounts[city]) {
+                            cityCounts[city] = 0;
+                            cityGroups[city] = []; // 记录坐标
+                        }
+                        cityCounts[city]++;
+                        cityGroups[city].push(layer.getLatLng()); // 保存坐标以便跳转
+
+                        // 绑定弹窗
+                        var popupContent = "<b>" + name + "</b><br>" + (props['name:en'] || "") + "<br>📍 " + city;
+                        layer.bindPopup(popupContent);
+                    }
+                });
+
+                markers.addLayer(geoJsonLayer);
+                map.addLayer(markers);
+                map.fitBounds(markers.getBounds());
+
+                // --- 第二步：生成排行榜 HTML ---
+                generateCityList(cityCounts);
+            })
+            .catch(err => {
+                console.error(err);
+                document.getElementById('city-list').innerHTML = "数据加载失败，请检查文件名或Live Server配置。";
+            });
+
+        // --- 辅助函数：生成左侧列表 ---
+        function generateCityList(counts) {
+            // 1. 把对象转为数组并排序 (按数量从大到小)
+            var sortedCities = Object.keys(counts).map(function(key) {
+                return { name: key, count: counts[key] };
+            }).sort(function(a, b) {
+                return b.count - a.count; // 降序排列
+            });
+
+            // 2. 生成 HTML
+            var html = "";
+            sortedCities.forEach(function(item) {
+                // 给每个城市加一个点击事件，点击后地图飞到那个城市
+                html += `<div class="stat-item" onclick="zoomToCity('${item.name}')">
+                            <span class="city-name">${item.name}</span>
+                            <span class="uni-count">${item.count} 所</span>
+                         </div>`;
+            });
+
+            document.getElementById('city-list').innerHTML = html;
+        }
+
+        // --- 交互函数：点击列表跳转地图 ---
+        window.zoomToCity = function(cityName) {
+            var locations = cityGroups[cityName];
+            if (locations && locations.length > 0) {
+                var bounds = L.latLngBounds(locations);
+                map.fitBounds(bounds, { padding: [50, 50], maxZoom: 12 });
+            }
+        };
+    </script>
+</body>
+</html>
